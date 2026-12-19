@@ -40,24 +40,17 @@ a.item:first-of-type{border-top:0}
 <div id="gas"></div>
 <div id="out"><div id="msg">Finding your location…</div></div>
 <script>
-// To add a category: add one entry here (query lines + a test function). That's it.
+// To add a category: add it here and in build/extract.py, then rebuild data.json.
 const CATS=[
- {id:"gas",  icon:"⛽",label:"Gas",    q:['nwr["amenity"="fuel"]'],
-  test:t=>t.amenity==="fuel", fallback:"Gas station"},
- {id:"groc", icon:"🛒",label:"Grocery",q:['nwr["shop"~"^(supermarket|grocery|convenience|general)$"]'],
-  test:t=>/^(supermarket|grocery|convenience|general)$/.test(t.shop||""), fallback:"Store",
-  tag:t=>t.shop==="convenience"||t.shop==="general"?"small store":""},
- {id:"cof",  icon:"☕",label:"Coffee", q:['nwr["amenity"="cafe"]','nwr["amenity"="fast_food"]["cuisine"="coffee_shop"]','nwr["shop"="coffee"]'],
-  test:t=>t.amenity==="cafe"||t.cuisine==="coffee_shop"||t.shop==="coffee", fallback:"Coffee"},
- {id:"wat",  icon:"💧",label:"Water",  q:['nwr["amenity"="drinking_water"]','nwr["amenity"="water_point"]'],
-  test:t=>t.amenity==="drinking_water"||t.amenity==="water_point", fallback:"Water",
-  tag:t=>t.amenity==="water_point"?"fill station":(t.fee==="yes"?"fee":"")},
- {id:"shw",  icon:"🚿",label:"Showers",q:[],test:()=>false,fallback:"Showers"}
+ {id:"gas", icon:"⛽",label:"Gas"},
+ {id:"groc",icon:"🛒",label:"Grocery"},
+ {id:"cof", icon:"☕",label:"Coffee"},
+ {id:"wat", icon:"💧",label:"Water"},
+ {id:"shw", icon:"🚿",label:"Showers"}
 ];
-const SERVERS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter","https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
-const RADIUS=40000, CONE=60, REFETCH_M=15000, MAXAGE=24*3600e3, SHOW=3, KEY="ahead-cache-v2";
+const RADIUS=40000, CONE=60, REFETCH_M=15000, SHOW=3;
 const $=id=>document.getElementById(id);
-let pos=null,last=null,hdg=null,items=[],fetched=null,busy=false,active=new Set(CATS.map(c=>c.id));
+let pos=null,last=null,hdg=null,items=[],fetched=null,active=new Set(CATS.map(c=>c.id));
 const rad=x=>x*Math.PI/180;
 function dist(a,b,c,d){const R=6371000,p=rad(c-a),q=rad(d-b),x=Math.sin(p/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(q/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function bear(a,b,c,d){const y=Math.sin(rad(d-b))*Math.cos(rad(c)),x=Math.cos(rad(a))*Math.sin(rad(c))-Math.sin(rad(a))*Math.cos(rad(c))*Math.cos(rad(d-b));return(Math.atan2(y,x)*180/Math.PI+360)%360}
@@ -68,26 +61,20 @@ const DIRS=["N","NE","E","SE","S","SW","W","NW"];
 // bar
 CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render()};$("bar").appendChild(b)});
 
-async function ov(q,ms){
-  for(let r=0;r<2;r++)for(const s of SERVERS){
-    const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
-    try{const res=await fetch(s,{method:"POST",body:"data="+encodeURIComponent(q),signal:ac.signal,headers:{"Content-Type":"application/x-www-form-urlencoded"}});clearTimeout(t);if(!res.ok)continue;const j=await res.json();if(j&&j.elements)return j.elements}catch(e){clearTimeout(t)}
-  }
-  return null;
+let all=null,offline=false;
+// All places live in one file that the service worker keeps on the phone.
+async function loadData(){
+  try{
+    const r=await fetch("data.json");if(!r.ok)throw 0;
+    all=await r.json();gasAll=all.filter(p=>p[0]==="gas"&&p[1]!=="Gas station").map(p=>[p[1],p[2],p[3]]);
+    fetched=null;if(pos)area();
+  }catch(e){$("status").textContent="no signal, retrying";setTimeout(loadData,10000)}
 }
-async function fetchArea(){
-  if(busy||!pos)return;busy=true;$("status").textContent="loading places…";
-  const {lat,lon}=pos,X=Math.floor(lon*2),Y=Math.floor(lat*2),out=[];let got=0;
-  const jobs=[];
-  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)jobs.push(fetch(`t/${X+dx}_${Y+dy}.json`).then(r=>r.ok?r.json():null).catch(()=>undefined));
-  const res=await Promise.all(jobs);
-  if(res.some(r=>r===undefined)&&!res.some(r=>r)){busy=false;$("status").textContent="no signal, retrying";setTimeout(fetchArea,15000);return}
-  for(const t of res)if(t){got++;for(const p of t)out.push({c:p[0],n:p[1],la:p[2],lo:p[3],tag:p[4]})}
-  busy=false;
-  if(!got){$("status").textContent="no map data here";items=[];fetched={lat,lon,t:Date.now()};render();return}
-  items=out;fetched={lat,lon,t:Date.now()};
-  try{localStorage.setItem(KEY,JSON.stringify({items,fetched}))}catch(e){}
-  render();
+// Keep just the places near the truck in memory for each redraw.
+function area(){
+  if(!all||!pos)return;
+  items=all.filter(p=>Math.abs(p[2]-pos.lat)<.6&&Math.abs(p[3]-pos.lon)<.8).map(p=>({c:p[0],n:p[1],la:p[2],lo:p[3],tag:p[4]}));
+  fetched={lat:pos.lat,lon:pos.lon};render();
 }
 // Last gas: stations within 35 deg of heading and 12 mi of that line, out to 100 mi. Straight line, not road distance.
 const GMAX=100,GGAP=30,GCONE=35,GSIDE=12,GSOON=40;
@@ -102,10 +89,6 @@ function lastGas(all,p,h){
     return {at:i<0?null:ah[i],gap:Math.round(to-from),open,near:near[0]||null};
   }
   return null;
-}
-async function loadGas(){
-  try{const r=await fetch("t/gas.json");if(r.ok){gasAll=await r.json();try{localStorage.setItem("ahead-gas-v1",JSON.stringify(gasAll))}catch(e){}renderGas();return}}catch(e){}
-  if(!gasAll)setTimeout(loadGas,20000);
 }
 function renderGas(){
   const el=$("gas");el.className="";
@@ -139,8 +122,7 @@ function render(){
     lines.push(h+"</div>");
   }
   $("out").innerHTML=lines.join("");
-  const age=fetched?Math.round((Date.now()-fetched.t)/60000):null;
-  $("status").innerHTML=(hdg==null?"no heading yet — keep moving":"heading "+DIRS[Math.round(hdg/45)%8]+" "+Math.round(hdg)+"°")+(age!=null?"<br>data "+age+" min old":"");
+  $("status").innerHTML=(hdg==null?"no heading yet, keep moving":"heading "+DIRS[Math.round(hdg/45)%8]+" "+Math.round(hdg)+"°")+"<br>"+(fetched&&!items.length?"no map data here":offline?"✓ works offline":"saving for offline…");
 }
 const esc=s=>String(s).replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
 function onPos(p){
@@ -152,11 +134,17 @@ function onPos(p){
   else if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>2)hdg=p.coords.heading;
   else if(last&&dist(last.lat,last.lon,lat,lon)>=100){hdg=bear(last.lat,last.lon,lat,lon)}
   if(!last||dist(last.lat,last.lon,lat,lon)>=100)last={lat,lon};
-  if(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M||Date.now()-fetched.t>MAXAGE)fetchArea();
+  if(all&&(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M))area();
   render();
 }
-try{const c=JSON.parse(localStorage.getItem(KEY)||"null");if(c){items=c.items;fetched=c.fetched}gasAll=JSON.parse(localStorage.getItem("ahead-gas-v1")||"null")}catch(e){}
-loadGas();
+["ahead-cache-v1","ahead-cache-v2","ahead-gas-v1","exits-cache-v1"].forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});
+loadData();
+if("serviceWorker" in navigator){
+  const had=!!navigator.serviceWorker.controller;let re=false;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(had&&!re){re=true;location.reload()}});
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+  navigator.serviceWorker.ready.then(()=>{offline=true;render();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()});
+}
 if(new URLSearchParams(location.search).get("lat"))onPos({coords:{}});
 else if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
 else navigator.geolocation.watchPosition(onPos,e=>{$("out").innerHTML='<div id="msg">Location blocked: allow it in Settings → Safari → Location.</div>'},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});

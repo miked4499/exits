@@ -4,162 +4,126 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Exits">
+<meta name="apple-mobile-web-app-title" content="Ahead">
 <meta name="theme-color" content="#111111">
-<title>Exits Ahead</title>
+<title>Ahead</title>
 <style>
-:root{--bg:#111;--card:#1c1c1e;--ink:#f2f2f2;--dim:#9a9a9f;--gas:#f5a623;--food:#ff6b5b;--water:#4aa8ff;--dump:#b48cff}
+:root{--bg:#111;--card:#1c1c1e;--ink:#f2f2f2;--dim:#9a9a9f}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.35 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 12px)}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 4px 6px;position:sticky;top:0;background:var(--bg)}
-h1{font-size:20px;margin:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.3 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 12px)}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 4px 6px}
+h1{font-size:22px;margin:0}
 #status{color:var(--dim);font-size:13px;text-align:right}
-.exit{background:var(--card);border-radius:14px;padding:12px 14px;margin:10px 0}
-.top{display:flex;justify-content:space-between;align-items:baseline}
-.num{font-size:26px;font-weight:700}
-.dist{font-size:24px;font-weight:700}
-.dist small{font-size:14px;color:var(--dim);font-weight:400}
-.sub{color:var(--dim);font-size:14px;margin-top:2px}
-.row{margin-top:8px;font-size:16px}
-.row b{display:inline-block;min-width:26px}
-.gas{color:var(--gas)}.food{color:var(--food)}.water{color:var(--water)}.dump{color:var(--dump)}
-.none{color:var(--dim);font-size:14px;margin-top:8px}
-button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:15px}
-.bar{display:flex;gap:8px;margin:6px 0 2px;flex-wrap:wrap}
-.bar button.on{background:#0a84ff}
+.bar{display:flex;gap:8px;margin:4px 0 8px}
+button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:16px;flex:1}
+button.on{background:#0a84ff}
+.cat{background:var(--card);border-radius:14px;padding:6px 14px 10px;margin:10px 0}
+.cat h2{font-size:15px;margin:8px 0 2px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+a.item{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid #2c2c2e;color:inherit;text-decoration:none}
+a.item:first-of-type{border-top:0}
+.nm{font-weight:600}
+.sm{color:var(--dim);font-size:13px}
+.d{font-size:22px;font-weight:700;white-space:nowrap}
+.d small{font-size:13px;color:var(--dim);font-weight:400}
+.none{color:var(--dim);font-size:15px;padding:8px 0}
 #msg{color:var(--dim);padding:20px 4px;text-align:center}
 </style>
 </head>
 <body>
-<header><h1>Exits ahead</h1><div id="status">starting…</div></header>
-<div class="bar" id="bar">
-  <button data-f="gas" class="on">⛽ Gas</button>
-  <button data-f="food" class="on">🍔 Food</button>
-  <button data-f="water" class="on">💧 Water</button>
-  <button data-f="dump" class="on">🚽 Dump</button>
-  <button id="speak">🔊 Read</button>
-</div>
-<div id="msg">Waiting for GPS. Allow location when asked.</div>
-<div id="list"></div>
+<header><h1>Ahead</h1><div id="status">starting…</div></header>
+<div class="bar" id="bar"></div>
+<div id="out"><div id="msg">Finding your location…</div></div>
 <script>
+// To add a category: add one entry here (query lines + a test function). That's it.
+const CATS=[
+ {id:"gas",  icon:"⛽",label:"Gas",    q:['nwr["amenity"="fuel"]'],
+  test:t=>t.amenity==="fuel", fallback:"Gas station"},
+ {id:"groc", icon:"🛒",label:"Grocery",q:['nwr["shop"~"^(supermarket|grocery|convenience|general)$"]'],
+  test:t=>/^(supermarket|grocery|convenience|general)$/.test(t.shop||""), fallback:"Store",
+  tag:t=>t.shop==="convenience"||t.shop==="general"?"small store":""},
+ {id:"cof",  icon:"☕",label:"Coffee", q:['nwr["amenity"="cafe"]','nwr["amenity"="fast_food"]["cuisine"="coffee_shop"]','nwr["shop"="coffee"]'],
+  test:t=>t.amenity==="cafe"||t.cuisine==="coffee_shop"||t.shop==="coffee", fallback:"Coffee"},
+ {id:"wat",  icon:"💧",label:"Water",  q:['nwr["amenity"="drinking_water"]','nwr["amenity"="water_point"]'],
+  test:t=>t.amenity==="drinking_water"||t.amenity==="water_point", fallback:"Water",
+  tag:t=>t.amenity==="water_point"?"fill station":(t.fee==="yes"?"fee":"")}
+];
 const SERVERS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter","https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
-const RADIUS=35000, MAXAHEAD=22, CONE=65, REFETCH_M=10000, KEY="exits-cache-v1";
-const $=s=>document.querySelector(s);
-const filters={gas:true,food:true,water:true,dump:true};
-let me=null, prev=null, heading=null, cache=null, fetching=false, lastSpoken="";
-const rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
-function dist(a,b){const R=6371000,dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon);const x=Math.sin(dl/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
-function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return (deg(Math.atan2(y,x))+360)%360}
-const angdiff=(a,b)=>Math.abs(((a-b+540)%360)-180);
+const RADIUS=40000, CONE=60, REFETCH_M=12000, MAXAGE=30*60e3, SHOW=3, KEY="ahead-cache-v1";
+const $=id=>document.getElementById(id);
+let pos=null,last=null,hdg=null,items=[],fetched=null,busy=false,active=new Set(CATS.map(c=>c.id));
+const rad=x=>x*Math.PI/180;
+function dist(a,b,c,d){const R=6371000,p=rad(c-a),q=rad(d-b),x=Math.sin(p/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(q/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function bear(a,b,c,d){const y=Math.sin(rad(d-b))*Math.cos(rad(c)),x=Math.cos(rad(a))*Math.sin(rad(c))-Math.sin(rad(a))*Math.cos(rad(c))*Math.cos(rad(d-b));return(Math.atan2(y,x)*180/Math.PI+360)%360}
+const adiff=(a,b)=>Math.abs(((a-b+540)%360)-180);
 const mi=m=>m/1609.34;
-const fmt=m=>{const x=mi(m);return x<10?x.toFixed(1):Math.round(x)};
+const arrow=d=>["↑","↗","→","↘","↓","↙","←","↖"][Math.round((((d%360)+360)%360)/45)%8];
+const DIRS=["N","NE","E","SE","S","SW","W","NW"];
+// bar
+CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render()};$("bar").appendChild(b)});
 
-function kind(t){
-  if(t.amenity==="fuel")return"gas";
-  if(["fast_food","restaurant","cafe"].includes(t.amenity))return"food";
-  if(t.amenity==="drinking_water"||t.amenity==="water_point")return"water";
-  if(t.amenity==="sanitary_dump_station")return"dump";
-  return null;
-}
-function build(els){
-  const J=els.filter(e=>e.tags&&e.tags.highway==="motorway_junction").map(e=>({id:e.id,lat:e.lat,lon:e.lon,ref:e.tags.ref||"",name:e.tags.name||e.tags.exit_to||"",road:"",items:{gas:[],food:[],water:[],dump:[]}}));
-  for(const e of els){
-    if(!e.tags||e.tags.highway==="motorway_junction")continue;
-    const k=kind(e.tags);if(!k)continue;
-    const p={lat:e.lat??e.center?.lat,lon:e.lon??e.center?.lon};if(p.lat==null)continue;
-    let best=null,bd=1e9;for(const j of J){const d=dist(p,j);if(d<bd){bd=d;best=j}}
-    if(best&&bd<=1600)best.items[k].push({name:e.tags.name||e.tags.brand||e.tags.operator||(k==="water"?"Water":k==="dump"?"Dump station":"Unnamed"),d:bd,open:e.tags.opening_hours||""});
-  }
-  // many exits have several ramp nodes: merge those with the same ref within 1.2 km
-  const out=[];
-  for(const j of J){
-    const twin=out.find(o=>o.ref&&o.ref===j.ref&&dist(o,j)<1200);
-    if(twin){for(const k in j.items)for(const it of j.items[k])if(!twin.items[k].some(x=>x.name===it.name&&Math.abs(x.d-it.d)<5))twin.items[k].push(it);if(!twin.name)twin.name=j.name}
-    else out.push(j);
-  }
-  return out;
-}
 async function ov(q,ms){
-  for(let round=0;round<2;round++)for(const s of SERVERS){
-    try{
-      const ac=new AbortController();const to=setTimeout(()=>ac.abort(),ms);
-      const r=await fetch(s+"?data="+encodeURIComponent(q),{signal:ac.signal});clearTimeout(to);
-      if(!r.ok)throw 0;
-      const j=await r.json();if(j.elements)return j.elements;
-    }catch(e){}
+  for(let r=0;r<2;r++)for(const s of SERVERS){
+    const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
+    try{const res=await fetch(s,{method:"POST",body:"data="+encodeURIComponent(q),signal:ac.signal,headers:{"Content-Type":"application/x-www-form-urlencoded"}});clearTimeout(t);if(!res.ok)continue;const j=await res.json();if(j&&j.elements)return j.elements}catch(e){clearTimeout(t)}
   }
   return null;
 }
 async function fetchArea(){
-  if(fetching||!me)return;fetching=true;setStatus("loading exits…");
-  const at={lat:me.lat,lon:me.lon};
-  const jq=`[out:json][timeout:30];node["highway"="motorway_junction"](around:${RADIUS},${at.lat},${at.lon});out;`;
-  const J=await ov(jq,30000);
-  if(!J){fetching=false;setStatus(cache?"offline, using saved data":"map servers busy, retrying");render();setTimeout(fetchArea,20000);return}
-  cache={at:Date.now(),center:at,exits:build(J),partial:true};render();
-  const aq=`[out:json][timeout:60];nwr["amenity"~"^(fuel|fast_food|restaurant|drinking_water|water_point|sanitary_dump_station)$"](around:${RADIUS},${at.lat},${at.lon});out center tags;`;
-  setStatus("loading gas & food…");
-  const A=await ov(aq,60000);
-  if(A){cache={at:Date.now(),center:at,exits:build(J.concat(A))}}
-  try{localStorage.setItem(KEY,JSON.stringify(cache))}catch(e){}
-  fetching=false;if(!A)setTimeout(fetchArea,30000);render();
-}
-function setStatus(t){$("#status").textContent=t}
-function render(){
-  if(!me){return}
-  if(!cache){$("#msg").textContent="Loading exits…";return}
-  const hasH=heading!=null;
-  let rows=cache.exits.map(e=>({e,d:dist(me,e),b:bearing(me,e)})).filter(r=>r.d<=MAXAHEAD*1609.34&&(!hasH||angdiff(r.b,heading)<=CONE));
-  rows.sort((a,b)=>a.d-b.d);rows=rows.slice(0,6);
-  $("#msg").style.display=rows.length?"none":"block";
-  if(!rows.length)$("#msg").textContent=hasH?"No exits ahead within "+MAXAHEAD+" mi.":"No exits nearby.";
-  const age=Math.round((Date.now()-cache.at)/60000);
-  setStatus((hasH?"heading "+Math.round(heading)+"° · ":"no heading yet · ")+(cache.partial?"gas/food loading · ":"")+(age>10?"data "+age+" min old":"live"));
-  $("#list").innerHTML=rows.map(({e,d})=>{
-    const line=(k,icon,cls)=>{
-      if(!filters[k])return"";
-      const it=e.items[k].sort((a,b)=>a.d-b.d);
-      if(!it.length)return"";
-      const names=[...new Set(it.map(x=>x.name))].slice(0,4).join(", ");
-      const more=it.length>4?` +${it.length-4}`:"";
-      return`<div class="row ${cls}"><b>${icon}</b>${names}${more}</div>`;
-    };
-    const body=line("gas","⛽","gas")+line("food","🍔","food")+line("water","💧","water")+line("dump","🚽","dump");
-    return`<div class="exit"><div class="top"><span class="num">${e.ref?"Exit "+e.ref:"Exit"}</span><span class="dist">${fmt(d)}<small> mi</small></span></div>${e.name?`<div class="sub">${e.name}</div>`:""}${body||'<div class="none">nothing mapped here</div>'}</div>`;
-  }).join("");
-  window._rows=rows;
-}
-function speak(){
-  if(!window._rows||!window._rows.length||!("speechSynthesis" in window))return;
-  const parts=window._rows.slice(0,3).map(({e,d})=>{
-    const g=e.items.gas.length?"gas":"";const f=e.items.food.length?"food":"";const w=e.items.water.length?"water":"";
-    const has=[g,f,w].filter(Boolean).join(", ");
-    return`${e.ref?"Exit "+e.ref:"An exit"} in ${fmt(d)} miles. ${has||"No services mapped"}.`;
-  });
-  speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(parts.join(" ")));
-}
-function onPos(p){
-  const c=p.coords;me={lat:c.latitude,lon:c.longitude};
-  if(c.heading!=null&&!isNaN(c.heading)&&(c.speed||0)>2)heading=c.heading;
-  else if(prev&&dist(prev,me)>150){heading=bearing(prev,me)}
-  if(!prev||dist(prev,me)>150)prev={...me};
-  if(!cache||dist(cache.center,me)>REFETCH_M||Date.now()-cache.at>30*60000)fetchArea();
+  if(busy||!pos)return;busy=true;$("status").textContent="loading places…";
+  const {lat,lon}=pos;
+  const body=CATS.flatMap(c=>c.q.map(l=>l+`(around:${RADIUS},${lat},${lon});`)).join("");
+  const els=await ov(`[out:json][timeout:40];(${body});out center tags 400;`,45000);
+  busy=false;
+  if(!els){$("status").textContent="map servers busy, retrying";setTimeout(fetchArea,20000);return}
+  const out=[];
+  for(const e of els){
+    const t=e.tags||{},la=e.lat??e.center?.lat,lo=e.lon??e.center?.lon;if(la==null)continue;
+    const c=CATS.find(c=>c.test(t));if(!c)continue;
+    out.push({c:c.id,n:t.name||t.brand||t.operator||c.fallback,la,lo,tag:c.tag?c.tag(t):""});
+  }
+  items=out;fetched={lat,lon,t:Date.now()};
+  try{localStorage.setItem(KEY,JSON.stringify({items,fetched}))}catch(e){}
   render();
 }
-function onErr(e){setStatus("no GPS");$("#msg").textContent="Location is blocked. In Settings → Safari → Location, allow this site."}
-try{cache=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-const q=new URLSearchParams(location.search);
-if(q.get("lat")){ // test mode: ?lat=33.72&lon=-116.22&hdg=90
-  me={lat:+q.get("lat"),lon:+q.get("lon")};heading=q.get("hdg")?+q.get("hdg"):null;fetchArea();
-}else if("geolocation" in navigator){
-  navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:5000,timeout:30000});
-}else onErr();
-$("#bar").addEventListener("click",ev=>{
-  const b=ev.target.closest("button");if(!b)return;
-  if(b.id==="speak"){speak();return}
-  const f=b.dataset.f;filters[f]=!filters[f];b.classList.toggle("on",filters[f]);render();
-});
-setInterval(()=>{if(me)render()},15000);
+function render(){
+  if(!pos)return;
+  const lines=[];
+  for(const c of CATS){
+    if(!active.has(c.id))continue;
+    let list=items.filter(i=>i.c===c.id).map(i=>{
+      const m=dist(pos.lat,pos.lon,i.la,i.lo),b=bear(pos.lat,pos.lon,i.la,i.lo);
+      return {...i,m,b,off:hdg==null?0:adiff(b,hdg)};
+    });
+    if(hdg!=null)list=list.filter(i=>i.off<=CONE||i.m<500);
+    list.sort((a,b)=>a.m-b.m);list=list.slice(0,SHOW);
+    let h=`<div class="cat"><h2>${c.icon} ${c.label}</h2>`;
+    if(!list.length)h+=`<div class="none">${fetched?(hdg==null?"none nearby":"none ahead in "+Math.round(mi(RADIUS))+" mi"):"loading…"}</div>`;
+    for(const i of list){
+      const rel=hdg==null?DIRS[Math.round(i.b/45)%8]:arrow(i.b-hdg);
+      h+=`<a class="item" href="https://maps.apple.com/?daddr=${i.la},${i.lo}&dirflg=d"><div><div class="nm">${esc(i.n)}</div><div class="sm">${rel}${i.tag?" · "+i.tag:""}</div></div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
+    }
+    lines.push(h+"</div>");
+  }
+  $("out").innerHTML=lines.join("");
+  const age=fetched?Math.round((Date.now()-fetched.t)/60000):null;
+  $("status").innerHTML=(hdg==null?"no heading yet — keep moving":"heading "+DIRS[Math.round(hdg/45)%8]+" "+Math.round(hdg)+"°")+(age!=null?"<br>data "+age+" min old":"");
+}
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
+function onPos(p){
+  const q=new URLSearchParams(location.search);
+  const lat=+q.get("lat")||p.coords.latitude,lon=+q.get("lon")||p.coords.longitude;
+  const h=q.get("hdg")!=null?+q.get("hdg"):null;
+  pos={lat,lon};
+  if(h!=null)hdg=h;
+  else if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>2)hdg=p.coords.heading;
+  else if(last&&dist(last.lat,last.lon,lat,lon)>=100){hdg=bear(last.lat,last.lon,lat,lon)}
+  if(!last||dist(last.lat,last.lon,lat,lon)>=100)last={lat,lon};
+  if(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M||Date.now()-fetched.t>MAXAGE)fetchArea();
+  render();
+}
+try{const c=JSON.parse(localStorage.getItem(KEY)||"null");if(c){items=c.items;fetched=c.fetched}}catch(e){}
+if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
+else navigator.geolocation.watchPosition(onPos,e=>{$("out").innerHTML='<div id="msg">Location blocked: allow it in Settings → Safari → Location.</div>'},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
 </script>
 </body>
 </html>

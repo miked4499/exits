@@ -14,8 +14,13 @@ body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.3 -apple-system,
 header{display:flex;justify-content:space-between;align-items:center;padding:12px 4px 6px}
 h1{font-size:22px;margin:0}
 #status{color:var(--dim);font-size:13px;text-align:right}
-.bar{display:flex;gap:8px;margin:4px 0 8px}
-button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:16px;flex:1}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:16px;flex:1 0 30%}
+#gas{border-radius:14px;padding:12px 14px;margin:10px 0;font-size:19px;font-weight:600;display:none}
+#gas.red{display:block;background:#b3261e}
+#gas.amber{display:block;background:#7a4d00}
+#gas a{color:inherit}
+#gas small{display:block;font-weight:400;font-size:14px;margin-top:3px}
 button.on{background:#0a84ff}
 .cat{background:var(--card);border-radius:14px;padding:6px 14px 10px;margin:10px 0}
 .cat h2{font-size:15px;margin:8px 0 2px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
@@ -32,6 +37,7 @@ a.item:first-of-type{border-top:0}
 <body>
 <header><h1>Ahead</h1><div id="status">starting…</div></header>
 <div class="bar" id="bar"></div>
+<div id="gas"></div>
 <div id="out"><div id="msg">Finding your location…</div></div>
 <script>
 // To add a category: add one entry here (query lines + a test function). That's it.
@@ -45,10 +51,11 @@ const CATS=[
   test:t=>t.amenity==="cafe"||t.cuisine==="coffee_shop"||t.shop==="coffee", fallback:"Coffee"},
  {id:"wat",  icon:"💧",label:"Water",  q:['nwr["amenity"="drinking_water"]','nwr["amenity"="water_point"]'],
   test:t=>t.amenity==="drinking_water"||t.amenity==="water_point", fallback:"Water",
-  tag:t=>t.amenity==="water_point"?"fill station":(t.fee==="yes"?"fee":"")}
+  tag:t=>t.amenity==="water_point"?"fill station":(t.fee==="yes"?"fee":"")},
+ {id:"shw",  icon:"🚿",label:"Showers",q:[],test:()=>false,fallback:"Showers"}
 ];
 const SERVERS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter","https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
-const RADIUS=40000, CONE=60, REFETCH_M=15000, MAXAGE=24*3600e3, SHOW=3, KEY="ahead-cache-v1";
+const RADIUS=40000, CONE=60, REFETCH_M=15000, MAXAGE=24*3600e3, SHOW=3, KEY="ahead-cache-v2";
 const $=id=>document.getElementById(id);
 let pos=null,last=null,hdg=null,items=[],fetched=null,busy=false,active=new Set(CATS.map(c=>c.id));
 const rad=x=>x*Math.PI/180;
@@ -77,13 +84,42 @@ async function fetchArea(){
   if(res.some(r=>r===undefined)&&!res.some(r=>r)){busy=false;$("status").textContent="no signal, retrying";setTimeout(fetchArea,15000);return}
   for(const t of res)if(t){got++;for(const p of t)out.push({c:p[0],n:p[1],la:p[2],lo:p[3],tag:p[4]})}
   busy=false;
-  if(!got){$("status").textContent="outside CA/AZ data";items=[];fetched={lat,lon,t:Date.now()};render();return}
+  if(!got){$("status").textContent="no map data here";items=[];fetched={lat,lon,t:Date.now()};render();return}
   items=out;fetched={lat,lon,t:Date.now()};
   try{localStorage.setItem(KEY,JSON.stringify({items,fetched}))}catch(e){}
   render();
 }
+// Last gas: stations within 35 deg of heading and 12 mi of that line, out to 100 mi. Straight line, not road distance.
+const GMAX=100,GGAP=30,GCONE=35,GSIDE=12,GSOON=40;
+let gasAll=null;
+function lastGas(all,p,h){
+  const near=all.map(g=>({n:g[0],la:g[1],lo:g[2],d:mi(dist(p.lat,p.lon,g[1],g[2]))})).filter(g=>g.d<=GMAX).sort((a,b)=>a.d-b.d);
+  const ah=near.filter(g=>{const o=adiff(bear(p.lat,p.lon,g.la,g.lo),h);return o<=GCONE&&g.d*Math.sin(rad(o))<=GSIDE});
+  for(let i=-1;i<ah.length;i++){
+    const from=i<0?0:ah[i].d,to=i+1<ah.length?ah[i+1].d:GMAX,open=i+1>=ah.length;
+    if(to-from<GGAP)continue;
+    if(i>=0&&from>GSOON)return null;
+    return {at:i<0?null:ah[i],gap:Math.round(to-from),open,near:near[0]||null};
+  }
+  return null;
+}
+async function loadGas(){
+  try{const r=await fetch("t/gas.json");if(r.ok){gasAll=await r.json();try{localStorage.setItem("ahead-gas-v1",JSON.stringify(gasAll))}catch(e){}renderGas();return}}catch(e){}
+  if(!gasAll)setTimeout(loadGas,20000);
+}
+function renderGas(){
+  const el=$("gas");el.className="";
+  if(!gasAll||!pos||hdg==null)return;
+  const w=lastGas(gasAll,pos,hdg);if(!w)return;
+  const link=g=>`<a href="https://maps.apple.com/?daddr=${g.la},${g.lo}&dirflg=d">${esc(g.n)}</a>`;
+  if(w.at){el.className=w.at.d<=15?"red":"amber";
+    el.innerHTML=`⛽ Last gas: ${link(w.at)}, ${w.at.d.toFixed(w.at.d<10?1:0)} mi<small>Then none listed ahead for ${w.open?"at least ":""}${w.gap} mi (straight line)</small>`;
+  }else{el.className="red";
+    el.innerHTML=`⛽ ${w.open?"No gas listed ahead within "+GMAX+" mi":"Next gas ahead: "+w.gap+" mi"}<small>${w.near?`Nearest any direction: ${link(w.near)}, ${w.near.d.toFixed(1)} mi ${arrow(bear(pos.lat,pos.lon,w.near.la,w.near.lo)-hdg)}`:"None nearby"} (straight line)</small>`;}
+}
 function render(){
   if(!pos)return;
+  renderGas();
   const lines=[];
   for(const c of CATS){
     if(!active.has(c.id))continue;
@@ -91,6 +127,7 @@ function render(){
       const m=dist(pos.lat,pos.lon,i.la,i.lo),b=bear(pos.lat,pos.lon,i.la,i.lo);
       return {...i,m,b,off:hdg==null?0:adiff(b,hdg)};
     });
+    list=list.filter(i=>i.m<=RADIUS);
     if(hdg!=null)list=list.filter(i=>i.off<=CONE||i.m<500);
     list.sort((a,b)=>a.m-b.m);list=list.slice(0,SHOW);
     let h=`<div class="cat"><h2>${c.icon} ${c.label}</h2>`;
@@ -118,7 +155,8 @@ function onPos(p){
   if(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M||Date.now()-fetched.t>MAXAGE)fetchArea();
   render();
 }
-try{const c=JSON.parse(localStorage.getItem(KEY)||"null");if(c){items=c.items;fetched=c.fetched}}catch(e){}
+try{const c=JSON.parse(localStorage.getItem(KEY)||"null");if(c){items=c.items;fetched=c.fetched}gasAll=JSON.parse(localStorage.getItem("ahead-gas-v1")||"null")}catch(e){}
+loadGas();
 if(new URLSearchParams(location.search).get("lat"))onPos({coords:{}});
 else if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
 else navigator.geolocation.watchPosition(onPos,e=>{$("out").innerHTML='<div id="msg">Location blocked: allow it in Settings → Safari → Location.</div>'},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});

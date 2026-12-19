@@ -48,7 +48,7 @@ const CATS=[
   tag:t=>t.amenity==="water_point"?"fill station":(t.fee==="yes"?"fee":"")}
 ];
 const SERVERS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter","https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
-const RADIUS=40000, CONE=60, REFETCH_M=12000, MAXAGE=30*60e3, SHOW=3, KEY="ahead-cache-v1";
+const RADIUS=40000, CONE=60, REFETCH_M=15000, MAXAGE=24*3600e3, SHOW=3, KEY="ahead-cache-v1";
 const $=id=>document.getElementById(id);
 let pos=null,last=null,hdg=null,items=[],fetched=null,busy=false,active=new Set(CATS.map(c=>c.id));
 const rad=x=>x*Math.PI/180;
@@ -70,17 +70,14 @@ async function ov(q,ms){
 }
 async function fetchArea(){
   if(busy||!pos)return;busy=true;$("status").textContent="loading places…";
-  const {lat,lon}=pos;
-  const body=CATS.flatMap(c=>c.q.map(l=>l+`(around:${RADIUS},${lat},${lon});`)).join("");
-  const els=await ov(`[out:json][timeout:40];(${body});out center tags 400;`,45000);
+  const {lat,lon}=pos,X=Math.floor(lon*2),Y=Math.floor(lat*2),out=[];let got=0;
+  const jobs=[];
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)jobs.push(fetch(`t/${X+dx}_${Y+dy}.json`).then(r=>r.ok?r.json():null).catch(()=>undefined));
+  const res=await Promise.all(jobs);
+  if(res.some(r=>r===undefined)&&!res.some(r=>r)){busy=false;$("status").textContent="no signal, retrying";setTimeout(fetchArea,15000);return}
+  for(const t of res)if(t){got++;for(const p of t)out.push({c:p[0],n:p[1],la:p[2],lo:p[3],tag:p[4]})}
   busy=false;
-  if(!els){$("status").textContent="map servers busy, retrying";setTimeout(fetchArea,20000);return}
-  const out=[];
-  for(const e of els){
-    const t=e.tags||{},la=e.lat??e.center?.lat,lo=e.lon??e.center?.lon;if(la==null)continue;
-    const c=CATS.find(c=>c.test(t));if(!c)continue;
-    out.push({c:c.id,n:t.name||t.brand||t.operator||c.fallback,la,lo,tag:c.tag?c.tag(t):""});
-  }
+  if(!got){$("status").textContent="outside CA/AZ data";items=[];fetched={lat,lon,t:Date.now()};render();return}
   items=out;fetched={lat,lon,t:Date.now()};
   try{localStorage.setItem(KEY,JSON.stringify({items,fetched}))}catch(e){}
   render();

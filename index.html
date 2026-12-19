@@ -119,7 +119,8 @@ function onPos(p){
   render();
 }
 try{const c=JSON.parse(localStorage.getItem(KEY)||"null");if(c){items=c.items;fetched=c.fetched}}catch(e){}
-if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
+if(new URLSearchParams(location.search).get("lat"))onPos({coords:{}});
+else if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
 else navigator.geolocation.watchPosition(onPos,e=>{$("out").innerHTML='<div id="msg">Location blocked: allow it in Settings → Safari → Location.</div>'},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
 </script>
 </body>

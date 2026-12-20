@@ -40,6 +40,10 @@ a.item:first-of-type{border-top:0}
 <div id="gas"></div>
 <div id="out"><div id="msg">Finding your location…</div></div>
 <script>
+// Google Maps directions. On iPhone use the app's own link: it opens from a home-screen page and with no signal.
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
+const nav=p=>IOS?`comgooglemaps://?daddr=${p.la},${p.lo}&directionsmode=driving`
+  :`https://www.google.com/maps/dir/?api=1&destination=${p.la},${p.lo}&travelmode=driving`;
 // To add a category: add it here and in build/extract.py, then rebuild data.json.
 const CATS=[
  {id:"gas", icon:"⛽",label:"Gas"},
@@ -94,7 +98,7 @@ function renderGas(){
   const el=$("gas");el.className="";
   if(!gasAll||!pos||hdg==null)return;
   const w=lastGas(gasAll,pos,hdg);if(!w)return;
-  const link=g=>`<a href="https://maps.apple.com/?daddr=${g.la},${g.lo}&dirflg=d">${esc(g.n)}</a>`;
+  const link=g=>`<a href="${nav(g)}">${esc(g.n)}</a>`;
   if(w.at){el.className=w.at.d<=15?"red":"amber";
     el.innerHTML=`⛽ Last gas: ${link(w.at)}, ${w.at.d.toFixed(w.at.d<10?1:0)} mi<small>Then none listed ahead for ${w.open?"at least ":""}${w.gap} mi (straight line)</small>`;
   }else{el.className="red";
@@ -117,7 +121,7 @@ function render(){
     if(!list.length)h+=`<div class="none">${fetched?(hdg==null?"none nearby":"none ahead in "+Math.round(mi(RADIUS))+" mi"):"loading…"}</div>`;
     for(const i of list){
       const rel=hdg==null?DIRS[Math.round(i.b/45)%8]:arrow(i.b-hdg);
-      h+=`<a class="item" href="https://maps.apple.com/?daddr=${i.la},${i.lo}&dirflg=d"><div><div class="nm">${esc(i.n)}</div><div class="sm">${rel}${i.tag?" · "+i.tag:""}</div></div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
+      h+=`<a class="item" href="${nav(i)}"><div><div class="nm">${esc(i.n)}</div><div class="sm">${rel}${i.tag?" · "+i.tag:""}</div></div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
     }
     lines.push(h+"</div>");
   }

@@ -24,9 +24,13 @@ button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:1
 button.on{background:#0a84ff}
 .cat{background:var(--card);border-radius:14px;padding:6px 14px 10px;margin:10px 0}
 .cat h2{font-size:15px;margin:8px 0 2px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
-a.item{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid #2c2c2e;color:inherit;text-decoration:none}
+a.item{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #2c2c2e;color:inherit;text-decoration:none}
 a.item:first-of-type{border-top:0}
 .nm{font-weight:600}
+.tx{flex:1;min-width:0}
+.dir{flex:0 0 52px;text-align:center;font-size:13px;font-weight:600}
+.dir svg{display:block;width:38px;height:38px;margin:0 auto 2px;fill:#4da3ff}
+.dir b{display:block;font-size:22px;line-height:38px}
 .sm{color:var(--dim);font-size:13px}
 .d{font-size:22px;font-weight:700;white-space:nowrap}
 .d small{font-size:13px;color:var(--dim);font-weight:400}
@@ -62,6 +66,11 @@ const adiff=(a,b)=>Math.abs(((a-b+540)%360)-180);
 const mi=m=>m/1609.34;
 const arrow=d=>["↑","↗","→","↘","↓","↙","←","↖"][Math.round((((d%360)+360)%360)/45)%8];
 const DIRS=["N","NE","E","SE","S","SW","W","NW"];
+// Side of the road relative to heading. Straight-line direction to the place, not the turn to take.
+const rel180=d=>((d%360)+540)%360-180;
+const side=d=>{const r=rel180(d),a=Math.abs(r);return a<=15?"Ahead":a>=135?"Behind":r>0?"Right":"Left"};
+const dirHTML=(b,h)=>h==null?`<div class="dir"><b>${DIRS[Math.round(b/45)%8]}</b></div>`
+  :`<div class="dir"><svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${Math.round(rel180(b-h))}deg)"><path d="M12 2 4.5 11H9.5V22H14.5V11H19.5Z"/></svg>${side(b-h)}</div>`;
 // bar
 CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render()};$("bar").appendChild(b)});
 
@@ -120,8 +129,7 @@ function render(){
     let h=`<div class="cat"><h2>${c.icon} ${c.label}</h2>`;
     if(!list.length)h+=`<div class="none">${fetched?(hdg==null?"none nearby":"none ahead in "+Math.round(mi(RADIUS))+" mi"):"loading…"}</div>`;
     for(const i of list){
-      const rel=hdg==null?DIRS[Math.round(i.b/45)%8]:arrow(i.b-hdg);
-      h+=`<a class="item" href="${nav(i)}"><div><div class="nm">${esc(i.n)}</div><div class="sm">${rel}${i.tag?" · "+i.tag:""}</div></div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
+      h+=`<a class="item" href="${nav(i)}">${dirHTML(i.b,hdg)}<div class="tx"><div class="nm">${esc(i.n)}</div>${i.tag?`<div class="sm">${i.tag}</div>`:""}</div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
     }
     lines.push(h+"</div>");
   }

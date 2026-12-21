@@ -16,6 +16,7 @@ h1{font-size:22px;margin:0}
 #status{color:var(--dim);font-size:13px;text-align:right}
 .bar{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
 button{background:#2c2c2e;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:16px;flex:1 0 30%}
+#cmp{display:none;width:100%;margin:4px 0 8px}
 #gas{border-radius:14px;padding:12px 14px;margin:10px 0;font-size:19px;font-weight:600;display:none}
 #gas.red{display:block;background:#b3261e}
 #gas.amber{display:block;background:#7a4d00}
@@ -41,6 +42,7 @@ a.item:first-of-type{border-top:0}
 <body>
 <header><h1>Ahead</h1><div id="status">starting…</div></header>
 <div class="bar" id="bar"></div>
+<button id="cmp">🧭 Use compass while parked</button>
 <div id="gas"></div>
 <div id="out"><div id="msg">Finding your location…</div></div>
 <script>
@@ -96,7 +98,7 @@ function steady(tr,p,raw){
   return to(0);
 }
 // bar
-CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render()};$("bar").appendChild(b)});
+CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render(true)};$("bar").appendChild(b)});
 
 let all=null,offline=false;
 // All places live in one file that the service worker keeps on the phone.
@@ -140,13 +142,19 @@ function renderGas(){
   }else{el.className=handy?"amber":"red";
     el.innerHTML=`⛽ ${w.open?"No gas listed ahead within "+GMAX+" mi":"Next gas ahead: "+w.gap+" mi"}<small>${close?"Closest now: "+close:"None nearby"} (straight line)</small>`;}
 }
-function render(){
+// A redraw between finger down and finger up would lose the tap, so hold redraws while the screen is touched.
+let touching=false,held=false,tt=0;
+document.addEventListener("touchstart",()=>{touching=true;clearTimeout(tt)},{passive:true});
+for(const e of ["touchend","touchcancel"])document.addEventListener(e,()=>{clearTimeout(tt);tt=setTimeout(()=>{touching=false;if(held){held=false;render()}},350)},{passive:true});
+function render(now){
   if(!pos)return;
+  if(touching&&!now){held=true;return}
+  $("cmp").style.display=parked()&&canAsk&&cmpState!=="on"?"block":"none";
   renderGas();
   const lines=[];
   for(const c of CATS){
     if(!active.has(c.id))continue;
-    const list=choose(items,pos,hdg,c.id,moving);
+    const list=choose(items,pos,hdg,c.id,moving&&!parked());
     let h=`<div class="cat"><h2>${c.icon} ${c.label}</h2>`;
     if(!list.length)h+=`<div class="none">${fetched?(hdg==null?"none nearby":"none ahead in "+Math.round(mi(RADIUS))+" mi"):"loading…"}</div>`;
     for(const i of list){
@@ -155,7 +163,7 @@ function render(){
     lines.push(h+"</div>");
   }
   $("out").innerHTML=lines.join("");
-  $("status").innerHTML=(hdg==null?"no heading yet, keep moving":"heading "+DIRS[Math.round(hdg/45)%8]+" "+Math.round(hdg)+"°")+"<br>"+(fetched&&!items.length?"no map data here":offline?"✓ works offline":"saving for offline…");
+  $("status").innerHTML=(hdg==null?"no heading yet, keep moving":(byCompass?"🧭 phone points ":"heading ")+DIRS[Math.round(hdg/45)%8]+" "+Math.round(hdg)+"°")+"<br>"+(fetched&&!items.length?"no map data here":offline?"✓ works offline":"saving for offline…");
 }
 const esc=s=>String(s).replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
 function onPos(p){
@@ -163,10 +171,12 @@ function onPos(p){
   const lat=+q.get("lat")||p.coords.latitude,lon=+q.get("lon")||p.coords.longitude;
   const h=q.get("hdg")!=null?+q.get("hdg"):null;
   pos={lat,lon};
+  const was=parked();
   moving=h!=null||(p.coords.speed||0)>2;
+  if(moving){if(was)trail.length=0;lastMove=Date.now();byCompass=false}
   if(h!=null)hdg=h;
   else if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&moving)hdg=steady(trail,pos,p.coords.heading);
-  else if(last&&dist(last.lat,last.lon,lat,lon)>=100){hdg=bear(last.lat,last.lon,lat,lon)}
+  else if(last&&dist(last.lat,last.lon,lat,lon)>=100&&!byCompass){hdg=bear(last.lat,last.lon,lat,lon)}
   if(!last||dist(last.lat,last.lon,lat,lon)>=100)last={lat,lon};
   if(all&&(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M))area();
   render();
@@ -179,6 +189,30 @@ if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
   navigator.serviceWorker.ready.then(()=>{offline=true;render();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()});
 }
+// Compass for when parked: the way the top of the phone points. GPS heading always wins while moving, and for a minute after.
+let lastMove=0,byCompass=false,cmpState="off",cx=null,cy=null,drawn=0;
+const canAsk=typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function";
+function parked(){return Date.now()-lastMove>60000}
+function onCompass(e){
+  const c=e.webkitCompassHeading;
+  if(typeof c!=="number"||isNaN(c)||c<0||e.webkitCompassAccuracy<0||!parked()){cx=null;return}
+  const a=rad(c+((screen.orientation&&screen.orientation.angle)||0));
+  if(cx==null){cx=Math.cos(a);cy=Math.sin(a)}else{cx+=.15*(Math.cos(a)-cx);cy+=.15*(Math.sin(a)-cy)}
+  const h=(Math.atan2(cy,cx)*180/Math.PI+360)%360,t=Date.now();
+  if(byCompass&&(t-drawn<250||adiff(h,hdg)<3))return;
+  hdg=h;byCompass=true;drawn=t;render();
+}
+async function askCompass(tapped){
+  if(!canAsk||cmpState==="on")return;
+  let s="";try{s=await DeviceOrientationEvent.requestPermission()}catch(e){}
+  if(s==="granted"){cmpState="on";try{localStorage.setItem("ahead-compass","1")}catch(e){}addEventListener("deviceorientation",onCompass);render(true)}
+  else if(tapped&&s==="denied")$("cmp").textContent="🧭 Compass blocked. Close and reopen the app to try again";
+}
+$("cmp").onclick=()=>askCompass(true);
+// Allowed before: turn it on by itself, or at the first tap if the phone insists on one.
+let had=null;try{had=localStorage.getItem("ahead-compass")}catch(e){}
+if(had){askCompass();document.addEventListener("click",()=>askCompass(),{once:true})}
+setInterval(()=>render(),15000);
 // Keep the screen on while the app is open. The phone drops the lock when the app is hidden, so ask again on return or tap.
 let wake=null;
 async function stayAwake(){if(!navigator.wakeLock||document.hidden||(wake&&!wake.released))return;try{wake=await navigator.wakeLock.request("screen")}catch(e){}}

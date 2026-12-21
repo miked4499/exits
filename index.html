@@ -58,7 +58,7 @@ const CATS=[
 ];
 const RADIUS=40000, CONE=60, REFETCH_M=15000, SHOW=3;
 const $=id=>document.getElementById(id);
-let pos=null,last=null,hdg=null,items=[],fetched=null,active=new Set(CATS.map(c=>c.id));
+let moving=false,trail=[],pos=null,last=null,hdg=null,items=[],fetched=null,active=new Set(CATS.map(c=>c.id));
 const rad=x=>x*Math.PI/180;
 function dist(a,b,c,d){const R=6371000,p=rad(c-a),q=rad(d-b),x=Math.sin(p/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(q/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function bear(a,b,c,d){const y=Math.sin(rad(d-b))*Math.cos(rad(c)),x=Math.cos(rad(a))*Math.sin(rad(c))-Math.sin(rad(a))*Math.cos(rad(c))*Math.cos(rad(d-b));return(Math.atan2(y,x)*180/Math.PI+360)%360}
@@ -71,6 +71,30 @@ const rel180=d=>((d%360)+540)%360-180;
 const side=d=>{const r=rel180(d),a=Math.abs(r);return a<=15?"Ahead":a>=135?"Behind":r>0?"Right":"Left"};
 const dirHTML=(b,h)=>h==null?`<div class="dir"><b>${DIRS[Math.round(b/45)%8]}</b></div>`
   :`<div class="dir"><svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${Math.round(rel180(b-h))}deg)"><path d="M12 2 4.5 11H9.5V22H14.5V11H19.5Z"/></svg>${side(b-h)}</div>`;
+// Same name in the same category within 300 m is one place (OpenStreetMap often maps it twice).
+function dedupe(l){const o=[];for(const i of l)if(!o.some(k=>k.n===i.n&&dist(k.la,k.lo,i.la,i.lo)<300))o.push(i);return o}
+// Up to SHOW places ahead, nearest first. Gas also always includes the closest station in any direction.
+function choose(all,p,h,cat,moving){
+  let l=all.filter(i=>i.c===cat).map(i=>{const b=bear(p.lat,p.lon,i.la,i.lo);return {...i,m:dist(p.lat,p.lon,i.la,i.lo),b,off:h==null?0:adiff(b,h)}});
+  l.sort((a,b)=>a.m-b.m);l=dedupe(l);
+  const ahead=l.filter(i=>i.m<=RADIUS&&(h==null||i.off<=CONE||(i.m<500&&(!moving||i.off<135)))).slice(0,SHOW);
+  if(cat==="gas"&&l[0]&&!ahead.includes(l[0]))ahead.unshift({...l[0],closest:true});
+  return ahead;
+}
+// Heading averaged over about the last half mile, so bends don't reshuffle the list. A real turn takes over after about 200 m.
+const TRAIL=800,TURN=200;
+function steady(tr,p,raw){
+  const z=tr[tr.length-1],step=z?dist(z.lat,z.lon,p.lat,p.lon):0;
+  if(z&&step>2000)tr.length=0;
+  if(!tr.length||step>=20)tr.push(p);
+  let len=0,i=tr.length-1,cut=-1;
+  for(;i>0;i--){len+=dist(tr[i].lat,tr[i].lon,tr[i-1].lat,tr[i-1].lon);if(cut<0&&len>=TURN)cut=i-1;if(len>=TRAIL)break}
+  if(i>0)tr.splice(0,i-1);
+  const to=k=>bear(tr[k].lat,tr[k].lon,p.lat,p.lon);
+  if(len<100)return raw;
+  if(cut>0&&adiff(to(0),to(cut))>50&&adiff(raw,to(cut))<=25)tr.splice(0,cut);
+  return to(0);
+}
 // bar
 CATS.forEach(c=>{const b=document.createElement("button");b.textContent=c.icon+" "+c.label;b.className="on";b.onclick=()=>{active.has(c.id)?active.delete(c.id):active.add(c.id);b.className=active.has(c.id)?"on":"";render()};$("bar").appendChild(b)});
 
@@ -108,10 +132,13 @@ function renderGas(){
   if(!gasAll||!pos||hdg==null)return;
   const w=lastGas(gasAll,pos,hdg);if(!w)return;
   const link=g=>`<a href="${nav(g)}">${esc(g.n)}</a>`;
-  if(w.at){el.className=w.at.d<=15?"red":"amber";
-    el.innerHTML=`⛽ Last gas: ${link(w.at)}, ${w.at.d.toFixed(w.at.d<10?1:0)} mi<small>Then none listed ahead for ${w.open?"at least ":""}${w.gap} mi (straight line)</small>`;
-  }else{el.className="red";
-    el.innerHTML=`⛽ ${w.open?"No gas listed ahead within "+GMAX+" mi":"Next gas ahead: "+w.gap+" mi"}<small>${w.near?`Nearest any direction: ${link(w.near)}, ${w.near.d.toFixed(1)} mi ${arrow(bear(pos.lat,pos.lon,w.near.la,w.near.lo)-hdg)}`:"None nearby"} (straight line)</small>`;}
+  // Amber, not red, when another station is within 5 mi in any direction.
+  const other=w.near&&(!w.at||w.at.d-w.near.d>.5),handy=other&&w.near.d<=5;
+  const close=other?`${link(w.near)}, ${w.near.d.toFixed(1)} mi ${arrow(bear(pos.lat,pos.lon,w.near.la,w.near.lo)-hdg)}`:"";
+  if(w.at){el.className=w.at.d<=15&&!handy?"red":"amber";
+    el.innerHTML=`⛽ Last gas: ${link(w.at)}, ${w.at.d.toFixed(w.at.d<10?1:0)} mi<small>Then none listed ahead for ${w.open?"at least ":""}${w.gap} mi (straight line)</small>${close?`<small>Closest now: ${close}</small>`:""}`;
+  }else{el.className=handy?"amber":"red";
+    el.innerHTML=`⛽ ${w.open?"No gas listed ahead within "+GMAX+" mi":"Next gas ahead: "+w.gap+" mi"}<small>${close?"Closest now: "+close:"None nearby"} (straight line)</small>`;}
 }
 function render(){
   if(!pos)return;
@@ -119,17 +146,11 @@ function render(){
   const lines=[];
   for(const c of CATS){
     if(!active.has(c.id))continue;
-    let list=items.filter(i=>i.c===c.id).map(i=>{
-      const m=dist(pos.lat,pos.lon,i.la,i.lo),b=bear(pos.lat,pos.lon,i.la,i.lo);
-      return {...i,m,b,off:hdg==null?0:adiff(b,hdg)};
-    });
-    list=list.filter(i=>i.m<=RADIUS);
-    if(hdg!=null)list=list.filter(i=>i.off<=CONE||i.m<500);
-    list.sort((a,b)=>a.m-b.m);list=list.slice(0,SHOW);
+    const list=choose(items,pos,hdg,c.id,moving);
     let h=`<div class="cat"><h2>${c.icon} ${c.label}</h2>`;
     if(!list.length)h+=`<div class="none">${fetched?(hdg==null?"none nearby":"none ahead in "+Math.round(mi(RADIUS))+" mi"):"loading…"}</div>`;
     for(const i of list){
-      h+=`<a class="item" href="${nav(i)}">${dirHTML(i.b,hdg)}<div class="tx"><div class="nm">${esc(i.n)}</div>${i.tag?`<div class="sm">${i.tag}</div>`:""}</div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
+      h+=`<a class="item" href="${nav(i)}">${dirHTML(i.b,hdg)}<div class="tx"><div class="nm">${esc(i.n)}</div>${i.closest||i.tag?`<div class="sm">${[i.closest&&"closest gas",i.tag].filter(Boolean).join(" · ")}</div>`:""}</div><div class="d">${mi(i.m).toFixed(mi(i.m)<10?1:0)}<small> mi</small></div></a>`;
     }
     lines.push(h+"</div>");
   }
@@ -142,8 +163,9 @@ function onPos(p){
   const lat=+q.get("lat")||p.coords.latitude,lon=+q.get("lon")||p.coords.longitude;
   const h=q.get("hdg")!=null?+q.get("hdg"):null;
   pos={lat,lon};
+  moving=h!=null||(p.coords.speed||0)>2;
   if(h!=null)hdg=h;
-  else if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>2)hdg=p.coords.heading;
+  else if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&moving)hdg=steady(trail,pos,p.coords.heading);
   else if(last&&dist(last.lat,last.lon,lat,lon)>=100){hdg=bear(last.lat,last.lon,lat,lon)}
   if(!last||dist(last.lat,last.lon,lat,lon)>=100)last={lat,lon};
   if(all&&(!fetched||dist(fetched.lat,fetched.lon,lat,lon)>REFETCH_M))area();
@@ -157,6 +179,10 @@ if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
   navigator.serviceWorker.ready.then(()=>{offline=true;render();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()});
 }
+// Keep the screen on while the app is open. The phone drops the lock when the app is hidden, so ask again on return or tap.
+let wake=null;
+async function stayAwake(){if(!navigator.wakeLock||document.hidden||(wake&&!wake.released))return;try{wake=await navigator.wakeLock.request("screen")}catch(e){}}
+document.addEventListener("visibilitychange",stayAwake);document.addEventListener("click",stayAwake);stayAwake();
 if(new URLSearchParams(location.search).get("lat"))onPos({coords:{}});
 else if(!navigator.geolocation)$("out").innerHTML='<div id="msg">No location available.</div>';
 else navigator.geolocation.watchPosition(onPos,e=>{$("out").innerHTML='<div id="msg">Location blocked: allow it in Settings → Safari → Location.</div>'},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});

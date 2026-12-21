@@ -1,5 +1,5 @@
 // Saves the page and all places on the phone. publish.sh replaces VERSION.
-const CACHE="ahead-97faf0c260";
+const CACHE="ahead-34ca1f1cdc";
 const FILES=["./","data.json"];
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:"reload"})))))});
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith("ahead-")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
